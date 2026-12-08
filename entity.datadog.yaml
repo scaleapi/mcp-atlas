@@ -1,0 +1,24 @@
+apiVersion: v3
+kind: repository
+metadata:
+  name: "github.com/scaleapi/mcp-atlas"
+  displayName: "mcp-atlas"
+  description: "MCP Atlas"
+  owner: "frontier-data"
+  tags:
+    - "team:frontier-data"
+    - "product:mcp-atlas"
+    - "repo:scaleapi/mcp-atlas"
+    - "catalog-version:0.0"
+  links:
+    - name: "mcp-atlas GitHub Repository"
+      type: repo
+      provider: github
+      url: "https://github.com/scaleapi/mcp-atlas"
+    - name: "frontier-data GitHub owning team"
+      type: other
+      provider: github
+      url: "https://github.com/orgs/scaleapi/teams/frontier-data"
+spec:
+  lifecycle: development
+  tier: tier3
