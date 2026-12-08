@@ -19,5 +19,3 @@ metadata:
       type: other
       provider: github
       url: "https://github.com/orgs/scaleapi/teams/frontier-data"
-spec:
-  lifecycle: development
