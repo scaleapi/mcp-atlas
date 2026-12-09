@@ -30,14 +30,15 @@ npm install -g \
 
 echo "Installing UVX MCP server packages..."
 # Pre-install all UVX MCP server packages to eliminate download time during runtime
-uv tool install arxiv-mcp-server==0.2.11
-uv tool install mcp-server-calculator==0.2.0
-uv tool install cli-mcp-server==0.2.5
-uv tool install duckduckgo-mcp-server==0.5.0
-uv tool install mcp-server-fetch==2025.4.7
-uv tool install mcp-server-git==2026.7.10
-uv tool install osm-mcp-server==0.1.1
-uv tool install oxylabs-mcp==0.4.1
+# --with "mcp<2" matches the template: these servers import APIs that mcp 2.0.0 removed
+uv tool install arxiv-mcp-server==0.2.11 --with "mcp<2"
+uv tool install mcp-server-calculator==0.2.0 --with "mcp<2"
+uv tool install cli-mcp-server==0.2.5 --with "mcp<2"
+uv tool install duckduckgo-mcp-server==0.5.0 --with "mcp<2"
+uv tool install mcp-server-fetch==2025.4.7 --with "mcp<2"
+uv tool install mcp-server-git==2026.7.10 --with "mcp<2"
+uv tool install osm-mcp-server==0.1.1 --with "mcp<2"
+uv tool install oxylabs-mcp==0.4.1 --with "mcp<2"
 uv tool install mcp-server-twelve-data==0.2.5
 uv tool install wikipedia-mcp==2.0.1
 

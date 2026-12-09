@@ -22,6 +22,7 @@
     "arxiv": {
       "command": "uvx",
       "args": [
+        "--with=mcp<2",
         "arxiv-mcp-server==0.2.11"
       ]
     },
@@ -37,12 +38,14 @@
     "calculator": {
       "command": "uvx",
       "args": [
+        "--with=mcp<2",
         "mcp-server-calculator==0.2.0"
       ]
     },
     "cli-mcp-server": {
       "command": "uvx",
       "args": [
+        "--with=mcp<2",
         "cli-mcp-server==0.2.5"
       ],
       "env": {
@@ -72,6 +75,7 @@
     "ddg-search": {
       "command": "uvx",
       "args": [
+        "--with=mcp<2",
         "duckduckgo-mcp-server==0.5.0"
       ]
     },
@@ -102,6 +106,7 @@
     "fetch": {
       "command": "uvx",
       "args": [
+        "--with=mcp<2",
         "mcp-server-fetch==2025.4.7"
       ]
     },
@@ -115,6 +120,7 @@
     "git": {
       "command": "uvx",
       "args": [
+        "--with=mcp<2",
         "mcp-server-git==2026.7.10"
       ]
     },
@@ -225,12 +231,14 @@
     "osm-mcp-server": {
       "command": "uvx",
       "args": [
+        "--with=mcp<2",
         "osm-mcp-server==0.1.1"
       ]
     },
     "oxylabs": {
       "command": "uvx",
       "args": [
+        "--with=mcp<2",
         "oxylabs-mcp==0.4.1"
       ],
       "env": {
@@ -241,6 +249,7 @@
     "pubmed": {
       "command": "uvx",
       "args": [
+        "--with=mcp<2",
         "--from",
         "git+https://github.com/geobio/PubMed-MCP-Server.git@e452cfc7d23cd4c0248c177d7814df3d9e82ea3b",
         "python",
@@ -278,6 +287,7 @@
     "weather-data": {
       "command": "uvx",
       "args": [
+        "--with=mcp<2",
         "--from",
         "git+https://github.com/geobio/weather-mcp-server@70b6a7c8183c8a3acc175f786f4b7be9c2ba66e4",
         "weather-mcp-server"
