@@ -53,6 +53,14 @@ ENABLED_SERVERS=calculator,wikipedia,filesystem,git,fetch
 
 Check `env.template` for all available API key configurations.
 
+For `google-maps`, use a `GOOGLE_MAPS_API_KEY` from a project with Places API
+(Legacy), Directions API, and Distance Matrix API enabled. The pinned server
+uses these [legacy services](https://developers.google.com/maps/legacy), which
+are disabled by default in new Cloud projects. Google documents a short-term
+activation option at that link. Without these APIs, affected tasks can fail, so
+scores on those tasks are not comparable to runs with the services enabled.
+Geocoding and elevation use separate APIs.
+
 ## Implementation details
 This depends on https://github.com/jlowin/fastmcp
 
