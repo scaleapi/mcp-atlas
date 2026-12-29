@@ -303,3 +303,34 @@ def test_diagnostics_summary_handles_left_joined_scored_dataframe(tmp_path):
     assert summary["scoring"]["total_tasks"] == 4
     assert summary["scoring"]["mean_coverage"] == 0.25
     assert summary["scoring"]["pass_rate_0.75"] == 25.0
+    assert summary["diagnosis"]["tasks_diagnosed"] == 0
+    assert summary["diagnosis"]["avg_coverage_diagnosed"] is None
+
+    # Verify avg_coverage_diagnosed averages only diagnosed rows (excluding analysis_error skips)
+    # while overall scoring.mean_coverage keeps every row in the denominator.
+    df_mixed = pd.DataFrame(
+        {
+            "TASK": ["t_diagnosed", "t_skipped"],
+            "PROMPT": ["p0", "p1"],
+            "SPLIT": ["public", "public"],
+            "coverage_score": [0.5, 0.0],
+            "evaluation_status": ["completed", "evaluation_error"],
+            "errors": ["[]", "[]"],
+            "diagnosis_primary_mode": ["faulty_synthesis", "analysis_error"],
+            "diagnosis_primary_category": ["cognitive", "programmatic"],
+        }
+    )
+    mixed_err = diag.analyze_error_distribution(df_mixed, diag.setup_logging(verbose=False))
+    mixed_summary = asyncio.run(
+        diag.create_diagnosis_summary(
+            df_mixed,
+            model_name="demo-model",
+            output_path=str(tmp_path / "summary_mixed.json"),
+            error_stats=mixed_err,
+            failure_threshold=1.0,
+            client=None,
+        )
+    )
+    assert mixed_summary["scoring"]["mean_coverage"] == 0.25
+    assert mixed_summary["diagnosis"]["tasks_diagnosed"] == 1
+    assert mixed_summary["diagnosis"]["avg_coverage_diagnosed"] == 0.5

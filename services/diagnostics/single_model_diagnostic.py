@@ -971,6 +971,8 @@ async def create_diagnosis_summary(df: pd.DataFrame, model_name: str, output_pat
     # Source examples from public split
     examples = _source_examples(df)
 
+    diagnosed_scores = df.loc[diagnosed_mask, 'coverage_score'].dropna()
+
     summary = {
         "model_name": model_name,
         "timestamp": datetime.now().isoformat(),
@@ -1000,7 +1002,7 @@ async def create_diagnosis_summary(df: pd.DataFrame, model_name: str, output_pat
         "diagnosis": {
             "tasks_diagnosed": num_failed,
             "diagnosis_rate_pct": round(num_failed / total_tasks * 100, 2) if total_tasks > 0 else 0,
-            "avg_coverage_diagnosed": round(float(df.loc[failed_mask, 'coverage_score'].mean()), 4) if num_failed > 0 else None,
+            "avg_coverage_diagnosed": round(float(diagnosed_scores.mean()), 4) if len(diagnosed_scores) > 0 else None,
             "category_split": category_split,
             "primary_failure_distribution": primary_dist,
             "examples": examples,
