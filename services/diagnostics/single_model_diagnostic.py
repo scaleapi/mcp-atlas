@@ -617,17 +617,41 @@ def _get_error_explanation(errors_val) -> str:
     return f"Task failed due to infrastructure error: {err_str[:200]}"
 
 
+NON_EVALUATED_STATUSES = ('no_claims', 'evaluation_error')
+
+
+def _get_eval_skip_explanation(row: pd.Series) -> str:
+    """Derive a human-readable explanation for rows skipped due to scorer errors or missing claims."""
+    status = str(row.get('evaluation_status', '') or '').strip()
+    details_raw = row.get('coverage_details_json')
+    if pd.notna(details_raw):
+        try:
+            details = json.loads(str(details_raw))
+            if isinstance(details, dict) and details.get('explanation'):
+                return f"Scoring skipped ({status}): {details['explanation']}"
+        except json.JSONDecodeError:
+            pass
+    if status == 'no_claims':
+        return "Scoring skipped — no ground-truth claims provided."
+    return f"Scoring failed ({status or 'evaluation_error'}) — skipped from model failure diagnosis."
+
+
 async def run_diagnosis_pipeline(df: pd.DataFrame, config: DiagnosisConfig, failure_threshold: float = 1.0, temperature: float = 0.0) -> pd.DataFrame:
     """Run 2-turn diagnosis on all rows."""
     logger = logging.getLogger(__name__)
 
-    perfect_mask = df['coverage_score'] >= failure_threshold
-    null_mask = df['coverage_score'].isna()
+    if 'evaluation_status' in df.columns:
+        eval_error_mask = df['evaluation_status'].fillna('').astype(str).str.strip().isin(NON_EVALUATED_STATUSES)
+    else:
+        eval_error_mask = pd.Series(False, index=df.index)
+
+    perfect_mask = (df['coverage_score'] >= failure_threshold) & ~eval_error_mask
+    null_mask = df['coverage_score'].isna() | eval_error_mask
     needs_llm_mask = ~perfect_mask & ~null_mask
 
     logger.info(f"Diagnosis breakdown:")
     logger.info(f"  Perfect score (>= {failure_threshold}): {perfect_mask.sum()}")
-    logger.info(f"  Null/empty trajectory:                  {null_mask.sum()}")
+    logger.info(f"  Null/empty or scorer-error trajectory:  {null_mask.sum()}")
     logger.info(f"  Needs LLM diagnosis:                    {needs_llm_mask.sum()}")
 
     diagnosis_columns = [
@@ -645,12 +669,12 @@ async def run_diagnosis_pipeline(df: pd.DataFrame, config: DiagnosisConfig, fail
     for idx in df[perfect_mask].index:
         df.loc[idx, 'diagnosis_all_failures'] = json.dumps([])
 
-    # Bucket 2: Null scores (empty/timed-out trajectories) — programmatic label.
-    # These are infra/scraping failures, not model behavior. We tag them with
+    # Bucket 2: Null scores (empty/timed-out trajectories) or scorer failures/empty claims —
+    # programmatic label. These are infra/scoring failures, not model behavior. We tag them with
     # `analysis_error` so they are kept in the CSV for inspection, but the summary
     # stats below exclude them from `tasks_diagnosed` and the failure distribution.
     for idx, row in df[null_mask].iterrows():
-        explanation = _get_error_explanation(row.get('errors'))
+        explanation = _get_eval_skip_explanation(row) if eval_error_mask.loc[idx] else _get_error_explanation(row.get('errors'))
         df.loc[idx, 'diagnosis_primary_mode'] = 'analysis_error'
         df.loc[idx, 'diagnosis_primary_category'] = 'programmatic'
         df.loc[idx, 'diagnosis_primary_explanation'] = explanation

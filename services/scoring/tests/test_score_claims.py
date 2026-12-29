@@ -146,6 +146,59 @@ def test_empty_claims_and_eval_exceptions_score_zero():
     )
     assert "simulated judge failure" in exc_details["explanation"]
 
+    # Track evaluation_status distinctly so split stats don't count scorer errors
+    # or empty-claims rows as valid/clean runs, while keeping all rows in denominator.
+    statuses = dict(zip(scored["TASK"], scored["evaluation_status"], strict=True))
+    assert statuses["t_pass"] == "completed"
+    assert statuses["t_empty_claims"] == "no_claims"
+    assert statuses["t_exception"] == "evaluation_error"
+    assert statuses["t_missing_resp"] == "empty_response"
+
+    stats = score_claims._compute_split_stats(scored, "demo-model", "judge-model")
+    assert stats["total_tasks"] == 4
+    assert stats["valid_responses"] == 2
+    assert stats["empty_or_error"] == 2
+    assert stats["clean_runs"] == 2
+    assert stats["mean_coverage"] == 0.25
+    assert stats["pass_rate_0.50"] == 25.0
+    assert stats["pass_rate_0.75"] == 25.0
+
+
+def test_diagnosis_pipeline_skips_scoring_errors_and_empty_claims(monkeypatch):
+    diagnostics_dir = Path(__file__).resolve().parents[2] / "diagnostics"
+    if str(diagnostics_dir) not in sys.path:
+        sys.path.insert(0, str(diagnostics_dir))
+    diag = importlib.import_module("single_model_diagnostic")
+
+    df = pd.DataFrame(
+        {
+            "TASK": ["t_pass", "t_empty_claims", "t_exception"],
+            "PROMPT": ["p0", "p1", "p2"],
+            "GTFA_CLAIMS": ['["Claim is covered"]', "", '["Claim is covered"]'],
+            "response": ["good answer", "good answer", "RAISE_ERROR"],
+            "raw_conversation_history": [
+                '[{"role": "assistant", "content": "ok"}]',
+                '[{"role": "assistant", "content": "real conversation"}]',
+                '[{"role": "assistant", "content": "real conversation"}]',
+            ],
+            "errors": ["[]", "[]", "[]"],
+        }
+    )
+    scored = asyncio.run(score_claims.evaluate_dataframe_async(df, _StubEvaluator(), "demo-model"))
+
+    def _fail_if_llm_called(*args, **kwargs):
+        raise AssertionError("LLM diagnosis client must not be instantiated for scorer errors/no_claims")
+
+    monkeypatch.setattr(diag, "AsyncLiteLLMClient", _fail_if_llm_called)
+    diagnosed, client = asyncio.run(
+        diag.run_diagnosis_pipeline(scored, diag.DiagnosisConfig(), failure_threshold=1.0)
+    )
+    assert client is None
+    modes = dict(zip(diagnosed["TASK"], diagnosed["diagnosis_primary_mode"], strict=True))
+    assert pd.isna(modes["t_pass"])
+    assert modes["t_empty_claims"] == "analysis_error"
+    assert modes["t_exception"] == "analysis_error"
+
 
 def test_end_to_end_missing_tasks_and_split_stats(tmp_path):
     gt_path = tmp_path / "gtfa.csv"

@@ -491,6 +491,7 @@ Be rigorous but fair in your assessment. Focus on whether the response conveys t
                 "partially_covered_claims": 0,
                 "explanation": "No claims provided",
                 "confidence": 1.0,
+                "evaluation_status": "no_claims",
             }
         
         # Define coverage outcome to score mapping
@@ -543,8 +544,12 @@ Be rigorous but fair in your assessment. Focus on whether the response conveys t
             "fully_covered_claims": fulfilled_count,
             "partially_covered_claims": partially_fulfilled_count,
             "explanation": "Evaluation complete",
-            "confidence": avg_confidence
+            "confidence": avg_confidence,
+            "evaluation_status": "completed",
         }
+
+
+NON_EVALUATED_STATUSES = ("no_claims", "evaluation_error")
 
 
 # =========================================================================
@@ -575,6 +580,7 @@ async def evaluate_dataframe_async(df: pd.DataFrame, evaluator: CoverageEvaluato
                     "partially_covered_claims": 0,
                     "explanation": "Skipped — empty or error response",
                     "confidence": 1.0,
+                    "evaluation_status": "empty_response",
                 }
             # Truncate oversized responses to avoid exceeding evaluator context window (Gemini 1M tokens ~ 4M chars)
             MAX_RESPONSE_CHARS = 500_000
@@ -582,6 +588,8 @@ async def evaluate_dataframe_async(df: pd.DataFrame, evaluator: CoverageEvaluato
                 logger.warning(f"Row {row_idx}: response truncated from {len(response):,} to {MAX_RESPONSE_CHARS:,} chars")
                 response = response[:MAX_RESPONSE_CHARS] + "\n\n[TRUNCATED — original response was too long]"
             result = await evaluator.evaluate(claims, response)
+            if "evaluation_status" not in result:
+                result = {**result, "evaluation_status": "completed" if result.get("coverage_score") is not None else "evaluation_error"}
             return row_idx, result
         except Exception as e:
             logger.error(f"Error processing row {row_idx}: {e}")
@@ -593,6 +601,7 @@ async def evaluate_dataframe_async(df: pd.DataFrame, evaluator: CoverageEvaluato
                 "partially_covered_claims": 0,
                 "explanation": f"Failed: {e}",
                 "confidence": 0.0,
+                "evaluation_status": "evaluation_error",
             }
 
     tasks = [safe_evaluate(idx, row) for idx, row in df.iterrows()]
@@ -603,7 +612,8 @@ async def evaluate_dataframe_async(df: pd.DataFrame, evaluator: CoverageEvaluato
     out_df = df.copy()
     result_cols = {
         "coverage_score": [], "fully_covered_claims": [], "partially_covered_claims": [],
-        "total_claims": [], "coverage_details_json": [], "evaluation_confidence": []
+        "total_claims": [], "coverage_details_json": [], "evaluation_confidence": [],
+        "evaluation_status": [],
     }
     
     for idx in df.index:
@@ -614,6 +624,12 @@ async def evaluate_dataframe_async(df: pd.DataFrame, evaluator: CoverageEvaluato
         result_cols["total_claims"].append(result.get("total_claims", 0))
         result_cols["coverage_details_json"].append(json.dumps(result))
         result_cols["evaluation_confidence"].append(result.get("confidence", 0.0))
+        result_cols["evaluation_status"].append(
+            result.get(
+                "evaluation_status",
+                "completed" if result.get("coverage_score") is not None else "evaluation_error",
+            )
+        )
         
     for col, data in result_cols.items():
         out_df[col] = data
@@ -657,7 +673,11 @@ def _compute_split_stats(df: pd.DataFrame, model_name: str, evaluator_model: str
     """Compute coverage statistics for a dataframe slice."""
     raw_scores = pd.to_numeric(df["coverage_score"], errors="coerce")
     total_rows = len(df)
-    valid_count = int(raw_scores.notna().sum())
+    is_valid_eval = raw_scores.notna()
+    if "evaluation_status" in df.columns:
+        status_col = df["evaluation_status"].fillna("").astype(str).str.strip()
+        is_valid_eval = is_valid_eval & ~status_col.isin(NON_EVALUATED_STATUSES)
+    valid_count = int(is_valid_eval.sum())
     empty_count = total_rows - valid_count
     scores = raw_scores.fillna(0.0).to_numpy()
 
@@ -666,7 +686,7 @@ def _compute_split_stats(df: pd.DataFrame, model_name: str, evaluator_model: str
     if 'errors' in df.columns:
         has_error = df['errors'].notna() & ~df['errors'].fillna('').astype(str).str.strip().isin(('[]', '', 'nan'))
     tasks_with_errors = int(has_error.sum())
-    clean_runs = int((raw_scores.notna() & ~has_error).sum())
+    clean_runs = int((is_valid_eval & ~has_error).sum())
 
     stats = {
         "model_name": model_name,
