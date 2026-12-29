@@ -122,8 +122,9 @@ def analyze_error_distribution(df: pd.DataFrame, logger: logging.Logger) -> dict
     empty_responses = 0
     error_responses = 0
     if response_col:
-        empty_mask = df[response_col].isna() | (df[response_col].astype(str).str.strip() == '')
-        error_mask = df[response_col].astype(str).str.startswith('ERROR:')
+        response_str = df[response_col].fillna('').astype(str)
+        empty_mask = df[response_col].isna() | (response_str.str.strip() == '')
+        error_mask = response_str.str.startswith('ERROR:')
         empty_responses = int(empty_mask.sum())
         error_responses = int(error_mask.sum())
 
@@ -912,7 +913,7 @@ async def create_diagnosis_summary(df: pd.DataFrame, model_name: str, output_pat
     num_failed = num_diagnosed  # legacy alias used downstream in summary JSON
 
     # Run health
-    errors_col = df['errors'].astype(str) if 'errors' in df.columns else pd.Series([''] * total_tasks)
+    errors_col = df['errors'].fillna('').astype(str) if 'errors' in df.columns else pd.Series([''] * total_tasks)
     has_err = (errors_col != '') & (errors_col != '[]') & (errors_col != 'nan')
 
     context_window_errors = 0

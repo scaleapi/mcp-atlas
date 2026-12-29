@@ -141,13 +141,17 @@ def merge_gtfa_with_model_data(gtfa_file: str, model_data_file: str, model_name:
             df_model,
             left_on='TASK',
             right_on='task_id',
-            how='inner'
+            how='left'
         )
 
+        missing_model_rows = int(df_merged['task_id'].isna().sum()) if 'task_id' in df_merged.columns else 0
         if 'task_id' in df_merged.columns:
             df_merged = df_merged.drop(columns=['task_id'])
 
-        logger.info(f"  Merged rows (inner join): {len(df_merged)}")
+        logger.info(
+            f"  Merged rows (left join): {len(df_merged)} "
+            f"(missing from model output: {missing_model_rows})"
+        )
 
         # Log response column stats (no filtering — keep all rows)
         response_col = next(
@@ -156,8 +160,9 @@ def merge_gtfa_with_model_data(gtfa_file: str, model_data_file: str, model_name:
             None
         )
         if response_col:
-            empty_mask = df_merged[response_col].isna() | (df_merged[response_col].str.strip() == '')
-            error_mask = df_merged[response_col].str.startswith('ERROR:', na=False)
+            response_str = df_merged[response_col].fillna('').astype(str)
+            empty_mask = df_merged[response_col].isna() | (response_str.str.strip() == '')
+            error_mask = response_str.str.startswith('ERROR:')
             logger.info(f"  Response column: '{response_col}'")
             logger.info(f"  Rows with valid response:  {(~empty_mask & ~error_mask).sum()}")
             logger.info(f"  Rows with empty response:  {empty_mask.sum()} (kept)")
@@ -165,7 +170,8 @@ def merge_gtfa_with_model_data(gtfa_file: str, model_data_file: str, model_name:
 
         # Check GTFA_CLAIMS is populated
         if 'GTFA_CLAIMS' in df_merged.columns:
-            empty_claims = df_merged['GTFA_CLAIMS'].isna() | (df_merged['GTFA_CLAIMS'].str.strip() == '')
+            claims_str = df_merged['GTFA_CLAIMS'].fillna('').astype(str)
+            empty_claims = df_merged['GTFA_CLAIMS'].isna() | (claims_str.str.strip() == '')
             logger.info(f"  Rows with valid GTFA_CLAIMS: {(~empty_claims).sum()}")
             if empty_claims.any():
                 logger.warning(f"  {empty_claims.sum()} rows have empty GTFA_CLAIMS — will score as 0")
@@ -232,7 +238,7 @@ def extract_claims(claim_blob) -> List[str]:
     # Handle None or empty inputs
     if claim_blob is None:
         return []
-    
+
     # If it's already a list, clean each claim
     if isinstance(claim_blob, list):
         cleaned_claims = []
@@ -241,6 +247,9 @@ def extract_claims(claim_blob) -> List[str]:
             if cleaned and len(cleaned) > 3:
                 cleaned_claims.append(cleaned)
         return cleaned_claims
+
+    if pd.isna(claim_blob):
+        return []
     
     # Convert to string if not already
     if not isinstance(claim_blob, str):
@@ -474,7 +483,15 @@ Be rigorous but fair in your assessment. Focus on whether the response conveys t
     async def evaluate(self, claims: List[str], response: str) -> Dict[str, Any]:
         """Evaluate all claims by making individual API calls for each claim"""
         if not claims:
-            return {"per_claim": [], "coverage_score": None, "explanation": "No claims provided", "confidence": 1.0}
+            return {
+                "per_claim": [],
+                "coverage_score": 0.0,
+                "total_claims": 0,
+                "fully_covered_claims": 0,
+                "partially_covered_claims": 0,
+                "explanation": "No claims provided",
+                "confidence": 1.0,
+            }
         
         # Define coverage outcome to score mapping
         coverage_to_score = {
@@ -547,9 +564,9 @@ async def evaluate_dataframe_async(df: pd.DataFrame, evaluator: CoverageEvaluato
                  if col in row and pd.notna(row[col])), 
                 None
             )
-            response = row.get(response_col, "") if response_col else ""
+            response = str(row.get(response_col, "")) if response_col else ""
             # Skip Gemini call for empty/error responses — score 0 directly
-            if not response or not response.strip() or str(response).startswith("ERROR:"):
+            if not response or not response.strip() or response.startswith("ERROR:"):
                 return row_idx, {
                     "per_claim": [{"claim": c, "score": 0.0, "covered": False, "reason": "Empty or error response"} for c in claims],
                     "coverage_score": 0.0,
@@ -568,7 +585,15 @@ async def evaluate_dataframe_async(df: pd.DataFrame, evaluator: CoverageEvaluato
             return row_idx, result
         except Exception as e:
             logger.error(f"Error processing row {row_idx}: {e}")
-            return row_idx, {"coverage_score": None, "explanation": f"Failed: {e}"}
+            return row_idx, {
+                "per_claim": [],
+                "coverage_score": 0.0,
+                "total_claims": 0,
+                "fully_covered_claims": 0,
+                "partially_covered_claims": 0,
+                "explanation": f"Failed: {e}",
+                "confidence": 0.0,
+            }
 
     tasks = [safe_evaluate(idx, row) for idx, row in df.iterrows()]
     results_list = [await f for f in tqdm(asyncio.as_completed(tasks), total=len(tasks), desc="Scoring Rows")]
@@ -613,8 +638,9 @@ async def run_scoring_evaluation(input_csv: str, output_csv: str, config: Evalua
     neutralize_csv_formulas(df_scored).to_csv(output_csv, index=False)
     
     logger.info(f"✅ Saved scored file to '{output_csv}'")
-    valid_scores = df_scored["coverage_score"].dropna()
-    logger.info(f"Evaluation complete. Average coverage: {valid_scores.mean():.3f}")
+    all_scores = pd.to_numeric(df_scored["coverage_score"], errors="coerce").fillna(0.0)
+    avg_coverage = float(all_scores.mean()) if len(all_scores) > 0 else 0.0
+    logger.info(f"Evaluation complete. Average coverage: {avg_coverage:.3f}")
     
     # Log API stats
     stats = client.get_stats()
@@ -629,17 +655,18 @@ async def run_scoring_evaluation(input_csv: str, output_csv: str, config: Evalua
 
 def _compute_split_stats(df: pd.DataFrame, model_name: str, evaluator_model: str = None) -> Dict[str, Any]:
     """Compute coverage statistics for a dataframe slice."""
-    scores = df["coverage_score"].dropna().to_numpy()
+    raw_scores = pd.to_numeric(df["coverage_score"], errors="coerce")
     total_rows = len(df)
-    valid_count = len(scores)
+    valid_count = int(raw_scores.notna().sum())
     empty_count = total_rows - valid_count
+    scores = raw_scores.fillna(0.0).to_numpy()
 
     # Count tasks with runtime errors (from scraping) even if they have a response
-    tasks_with_errors = 0
+    has_error = pd.Series(False, index=df.index)
     if 'errors' in df.columns:
-        for errors_val in df['errors']:
-            if pd.notna(errors_val) and str(errors_val).strip() not in ('[]', '', 'nan'):
-                tasks_with_errors += 1
+        has_error = df['errors'].notna() & ~df['errors'].fillna('').astype(str).str.strip().isin(('[]', '', 'nan'))
+    tasks_with_errors = int(has_error.sum())
+    clean_runs = int((raw_scores.notna() & ~has_error).sum())
 
     stats = {
         "model_name": model_name,
@@ -648,10 +675,10 @@ def _compute_split_stats(df: pd.DataFrame, model_name: str, evaluator_model: str
         "valid_responses": valid_count,
         "empty_or_error": empty_count,
         "tasks_with_scraping_errors": tasks_with_errors,
-        "clean_runs": total_rows - empty_count - tasks_with_errors,
-        "mean_coverage": round(float(scores.mean()), 4) if valid_count > 0 else None,
-        "pass_rate_0.50": round(float((scores >= 0.50).sum() / valid_count * 100), 2) if valid_count > 0 else None,
-        "pass_rate_0.75": round(float((scores >= 0.75).sum() / valid_count * 100), 2) if valid_count > 0 else None,
+        "clean_runs": clean_runs,
+        "mean_coverage": round(float(scores.mean()), 4) if total_rows > 0 else None,
+        "pass_rate_0.50": round(float((scores >= 0.50).sum() / total_rows * 100), 2) if total_rows > 0 else None,
+        "pass_rate_0.75": round(float((scores >= 0.75).sum() / total_rows * 100), 2) if total_rows > 0 else None,
     }
     return stats
 
@@ -721,7 +748,7 @@ def generate_statistics_and_plots(scored_csv_path: str, model_name: str, output_
         logger.info(f"Saved combined statistics to '{combined_path}'")
 
         # --- Generate and save histogram plot ---
-        scores = df["coverage_score"].dropna().to_numpy()
+        scores = pd.to_numeric(df["coverage_score"], errors="coerce").fillna(0.0).to_numpy()
         if len(scores) > 0:
             fig, ax = plt.subplots(figsize=(8, 5))
             ax.hist(scores, bins=min(50, len(scores)), edgecolor="black", alpha=0.7)
