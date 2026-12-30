@@ -7,7 +7,7 @@ requires-python = ">=3.10,<3.14"
 dependencies = [
     "cacheout>=0.16.0",
     "fastapi>=0.115.12",
-    "fastmcp>=2.10.6",
+    "fastmcp>=3.4.10",
     "mcp[cli]>=1.9.3",
     "python-dotenv>=1.0.0",
     "python-json-logger>=3.3.0",
